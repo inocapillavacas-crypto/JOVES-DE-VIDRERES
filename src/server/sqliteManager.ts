@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 
 export interface OpenDatabaseResult {
-  db: Database.Database;
+  db: DatabaseSync;
   quarantinedPath: string | null;
 }
 
@@ -13,10 +13,10 @@ export interface SalvageSummary {
   mediaRows: number;
 }
 
-function isIntegrityOk(db: Database.Database): boolean {
+function isIntegrityOk(db: DatabaseSync): boolean {
   try {
-    const result = db.pragma('quick_check', { simple: true });
-    return result === 'ok';
+    const row = db.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+    return row?.quick_check === 'ok';
   } catch {
     return false;
   }
@@ -36,11 +36,11 @@ function moveIfExists(src: string, dest: string): void {
 export function openResilientDatabase(dbPath: string): OpenDatabaseResult {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-  let db: Database.Database | null = null;
+  let db: DatabaseSync | null = null;
   try {
-    db = new Database(dbPath);
+    db = new DatabaseSync(dbPath);
     if (isIntegrityOk(db)) {
-      db.pragma('journal_mode = WAL');
+      db.exec('PRAGMA journal_mode = WAL');
       return { db, quarantinedPath: null };
     }
   } catch {
@@ -59,8 +59,8 @@ export function openResilientDatabase(dbPath: string): OpenDatabaseResult {
   moveIfExists(`${dbPath}-wal`, `${quarantinedPath}-wal`);
   moveIfExists(`${dbPath}-shm`, `${quarantinedPath}-shm`);
 
-  const freshDb = new Database(dbPath);
-  freshDb.pragma('journal_mode = WAL');
+  const freshDb = new DatabaseSync(dbPath);
+  freshDb.exec('PRAGMA journal_mode = WAL');
   return {
     db: freshDb,
     quarantinedPath: fs.existsSync(quarantinedPath) ? quarantinedPath : null,
@@ -70,7 +70,7 @@ export function openResilientDatabase(dbPath: string): OpenDatabaseResult {
 /**
  * Best-effort salvage of readable rows from a quarantined SQLite backup into a fresh DB.
  */
-export function salvageFromBackup(backupPath: string, targetDb: Database.Database): SalvageSummary {
+export function salvageFromBackup(backupPath: string, targetDb: DatabaseSync): SalvageSummary {
   const summary: SalvageSummary = {
     siteStateRows: 0,
     adminConfigRows: 0,
@@ -81,9 +81,9 @@ export function salvageFromBackup(backupPath: string, targetDb: Database.Databas
     return summary;
   }
 
-  let backupDb: Database.Database | null = null;
+  let backupDb: DatabaseSync | null = null;
   try {
-    backupDb = new Database(backupPath, { readonly: true });
+    backupDb = new DatabaseSync(backupPath, { readOnly: true });
 
     try {
       const rows = backupDb

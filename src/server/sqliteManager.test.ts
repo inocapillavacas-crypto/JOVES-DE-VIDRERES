@@ -28,8 +28,8 @@ test('openResilientDatabase quarantines corrupted SQLite file and opens a clean 
     fs.writeFileSync(dbPath, 'not a valid sqlite database payload');
     const { db, quarantinedPath } = openResilientDatabase(dbPath);
     assert.ok(quarantinedPath && fs.existsSync(quarantinedPath));
-    const check = db.pragma('quick_check', { simple: true });
-    assert.equal(check, 'ok');
+    const check = db.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+    assert.equal(check?.quick_check, 'ok');
     db.exec(`
       CREATE TABLE site_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE admin_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
