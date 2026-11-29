@@ -12,13 +12,39 @@ import type { MediaAsset, SiteContent } from './src/shared/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.resolve(ROOT_DIR, 'data');
+
+function resolveWritableDataDir(): string {
+  const preferred = process.env.DATA_DIR
+    ? path.resolve(process.env.DATA_DIR)
+    : path.resolve(ROOT_DIR, 'data');
+  try {
+    fs.mkdirSync(path.resolve(preferred, 'uploads'), { recursive: true });
+    fs.accessSync(preferred, fs.constants.W_OK);
+    const preferredDb = path.resolve(preferred, 'club.sqlite');
+    if (fs.existsSync(preferredDb)) {
+      fs.accessSync(preferredDb, fs.constants.W_OK);
+    }
+    return preferred;
+  } catch {
+    const fallback = path.resolve('/tmp', 'joves-vidreres-data');
+    fs.mkdirSync(path.resolve(fallback, 'uploads'), { recursive: true });
+    const seedDb = path.resolve(preferred, 'club.sqlite');
+    const targetDb = path.resolve(fallback, 'club.sqlite');
+    if (fs.existsSync(seedDb) && !fs.existsSync(targetDb)) {
+      try {
+        fs.copyFileSync(seedDb, targetDb);
+      } catch {
+        // Fresh database will be seeded from defaultContent
+      }
+    }
+    console.warn(`[Storage] Using writable fallback directory: ${fallback}`);
+    return fallback;
+  }
+}
+
+const DATA_DIR = resolveWritableDataDir();
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 const DB_PATH = path.resolve(DATA_DIR, 'club.sqlite');
-
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 // Initialize persistent SQLite database with automatic WAL/corruption recovery
 const { db, quarantinedPath } = openResilientDatabase(DB_PATH);
@@ -588,7 +614,13 @@ async function startServer() {
   });
 
   // --- Frontend Serving (Vite Dev Middleware or Production Build) ---
-  if (process.env.NODE_ENV !== 'production') {
+  const distDir = path.resolve(ROOT_DIR, 'dist');
+  const hasBuiltDist = fs.existsSync(path.resolve(distDir, 'index.html'));
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.npm_lifecycle_event === 'start' && hasBuiltDist);
+
+  if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -596,7 +628,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use(
       '/assets',
       express.static(path.resolve(distDir, 'assets'), {
